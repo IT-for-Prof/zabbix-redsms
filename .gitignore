@@ -1,0 +1,9 @@
+# В репозиторий попадает только перечисленное ниже поимённо, всё остальное игнорируется.
+*
+!.gitignore
+!LICENSE
+!README.md
+!template/
+!template/redsms-by-http.yaml
+!tests/
+!tests/test_template.py

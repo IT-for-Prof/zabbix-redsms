@@ -1,0 +1,222 @@
+zabbix_export:
+  version: '8.0'
+  template_groups:
+  - uuid: 0bd2618bf9b94779b5ce819e29695e6c
+    name: Templates/Applications
+  templates:
+  - uuid: bf557cec1526437580790f3729cb11eb
+    template: RedSMS by HTTP
+    name: RedSMS by HTTP
+    vendor:
+      name: itforprof.com
+      version: 1.0.1
+    description: |
+      Баланс, месячный лимит расходов и доступ к аккаунту RedSMS (https://redsms.ru). Без денег, лимита или доступа SMS не уходят.
+      Сервер Zabbix раз в час вызывает GET https://cp.redsms.ru/api/client/info (https://docs.redsms.ru/http/api/get-client-info/), агент не нужен.
+
+      Требования: Zabbix 8.0; доступ сервера или прокси к cp.redsms.ru:443; на хосте макросы {$REDSMS.API.LOGIN} и {$REDSMS.API.KEY}.
+
+      Author:  Konstantin Tyutyunnik / Константин Тютюнник
+      Site:    https://itforprof.com
+      License: MIT (c) 2026 Konstantin Tyutyunnik
+    groups:
+    - name: Templates/Applications
+    macros:
+    - macro: '{$REDSMS.API.KEY}'
+      type: SECRET_TEXT
+      description: Ключ API из кабинета RedSMS. Им можно и отправлять SMS.
+    - macro: '{$REDSMS.API.LOGIN}'
+      description: Логин кабинета RedSMS.
+    - macro: '{$REDSMS.BALANCE.AVERAGE}'
+      value: '500'
+      description: Баланс в рублях, ниже которого поднимается Average. Безналичная оплата зачисляется только в будни, поэтому порог с запасом.
+    - macro: '{$REDSMS.BALANCE.HIGH}'
+      value: '200'
+      description: Баланс в рублях, ниже которого поднимается High.
+    - macro: '{$REDSMS.LIMIT.MIN}'
+      value: '200'
+      description: Остаток месячного лимита расходов в рублях, ниже которого поднимается Average.
+    - macro: '{$REDSMS.NODATA}'
+      value: 4h
+      description: Сколько ждать данных API до тревоги. Опрос раз в час, одиночный сбой тревогу не поднимает.
+    tags:
+    - tag: class
+      value: application
+    - tag: target
+      value: redsms
+    valuemaps:
+    - uuid: 236b313b3dc84f539597f36ebc6b6d0c
+      name: Да/Нет
+      mappings:
+      - value: '0'
+        newvalue: Нет
+      - value: '1'
+        newvalue: Да
+    items:
+    - uuid: 26e10f2c8004432f86be1c66f008786e
+      name: 'RedSMS: данные аккаунта'
+      type: SCRIPT
+      key: redsms.client.info
+      delay: 1h
+      history: '0'
+      trends: '0'
+      value_type: TEXT
+      timeout: 30s
+      description: Главный элемент. Возвращает только баланс, лимит, расход и доступ; логин и контакты менеджера из ответа API не берёт.
+      parameters:
+      - name: login
+        value: '{$REDSMS.API.LOGIN}'
+      - name: key
+        value: '{$REDSMS.API.KEY}'
+      params: |
+        var p = JSON.parse(value), ts = String(Date.now()), req = new HttpRequest();
+        req.addHeader('login: ' + p.login);
+        req.addHeader('ts: ' + ts);
+        req.addHeader('secret: ' + md5(ts + p.key));
+        var body = req.get('https://cp.redsms.ru/api/client/info');
+        var status = req.getStatus();
+        if (status === 401) {
+            throw 'RedSMS: HTTP 401 — неверный логин или ключ либо адрес сервера не в белом списке IP кабинета';
+        }
+        if (status !== 200) {
+            throw 'RedSMS: HTTP ' + status;
+        }
+        var info;
+        try {
+            info = JSON.parse(body).info;
+        } catch (e) {
+            throw 'RedSMS: ответ не JSON';
+        }
+        if (!info || typeof info.balance !== 'number') {
+            throw 'RedSMS: в ответе нет баланса';
+        }
+        return JSON.stringify({
+            balance: info.balance,
+            active: info.active,
+            restOfMonthLimit: info.restOfMonthLimit,
+            currentMonthAmount: info.currentMonthAmount
+        });
+      tags:
+      - tag: component
+        value: raw
+    - uuid: 3b9bceefa4db44d9805c8c725689f94b
+      name: 'RedSMS: баланс'
+      type: DEPENDENT
+      key: redsms.balance
+      delay: '0'
+      value_type: FLOAT
+      units: '!₽'
+      master_item:
+        key: redsms.client.info
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.balance
+      tags:
+      - tag: component
+        value: balance
+      triggers:
+      - uuid: db212c41a546427ea931f7618198d2b4
+        expression: last(/RedSMS by HTTP/redsms.balance)<{$REDSMS.BALANCE.HIGH}
+        name: 'RedSMS: баланс ниже {$REDSMS.BALANCE.HIGH} ₽'
+        event_name: 'RedSMS: на балансе {ITEM.LASTVALUE1}, порог {$REDSMS.BALANCE.HIGH} ₽'
+        priority: HIGH
+        description: 'Когда деньги кончатся, SMS клиентам не уйдут. Пополните баланс сегодня: https://cp.redsms.ru/. Безналичная оплата зачисляется в будни с 10:00 до 18:00 МСК.'
+        tags:
+        - tag: scope
+          value: capacity
+      - uuid: 4577e3b7a9e34240a3b08dc82a537837
+        expression: last(/RedSMS by HTTP/redsms.balance)<{$REDSMS.BALANCE.AVERAGE}
+        name: 'RedSMS: баланс ниже {$REDSMS.BALANCE.AVERAGE} ₽'
+        event_name: 'RedSMS: на балансе {ITEM.LASTVALUE1}, порог {$REDSMS.BALANCE.AVERAGE} ₽'
+        priority: AVERAGE
+        description: 'Пополните баланс RedSMS: https://cp.redsms.ru/. Безналичная оплата зачисляется в будни с 10:00 до 18:00 МСК. Когда деньги кончатся, SMS клиентам не уйдут.'
+        dependencies:
+        - name: 'RedSMS: баланс ниже {$REDSMS.BALANCE.HIGH} ₽'
+          expression: last(/RedSMS by HTTP/redsms.balance)<{$REDSMS.BALANCE.HIGH}
+        tags:
+        - tag: scope
+          value: capacity
+      - uuid: 0848f811e8f74675b26449df3bff5577
+        expression: nodata(/RedSMS by HTTP/redsms.balance,{$REDSMS.NODATA})=1
+        name: 'RedSMS: данные аккаунта не собираются'
+        event_name: 'RedSMS: нет данных аккаунта {$REDSMS.NODATA}'
+        priority: AVERAGE
+        description: 'Причина — в ошибке элемента «RedSMS: данные аккаунта». 401: сменили ключ или включили белый список IP. Нет соединения: проверьте с сервера Zabbix DNS и доступ к cp.redsms.ru. Пока данных нет, о пустом балансе никто не узнает.'
+        tags:
+        - tag: scope
+          value: availability
+    - uuid: 53f30fdad08d4b2aaf20cbe2a292c52c
+      name: 'RedSMS: остаток месячного лимита'
+      type: DEPENDENT
+      key: redsms.limit.rest
+      delay: '0'
+      value_type: FLOAT
+      units: '!₽'
+      description: Лимит расходов на месяц из настроек кабинета. Лимит снят — API поле не отдаёт, значений нет.
+      master_item:
+        key: redsms.client.info
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.restOfMonthLimit
+        error_handler: DISCARD_VALUE
+      tags:
+      - tag: component
+        value: limit
+      triggers:
+      - uuid: fcc91a47221848af9996f65c6066a246
+        expression: last(/RedSMS by HTTP/redsms.limit.rest)<{$REDSMS.LIMIT.MIN} and nodata(/RedSMS by HTTP/redsms.limit.rest,{$REDSMS.NODATA})=0
+        name: 'RedSMS: остаток месячного лимита ниже {$REDSMS.LIMIT.MIN} ₽'
+        event_name: 'RedSMS: до месячного лимита осталось {ITEM.LASTVALUE1}'
+        priority: AVERAGE
+        description: 'Когда лимит кончится, SMS не уйдут до конца месяца даже при деньгах на балансе. Сравните расход за месяц с прошлыми: резкий рост — признак чужих отправок нашим ключом. Лимит меняется в кабинете: https://cp.redsms.ru/, Настройки → Ограничения. Если лимит снять, тревога закроется сама через {$REDSMS.NODATA}.'
+        tags:
+        - tag: scope
+          value: capacity
+    - uuid: c96bd9d18fb34daaa7e7950368eb7f7a
+      name: 'RedSMS: расход за месяц'
+      type: DEPENDENT
+      key: redsms.month.spent
+      delay: '0'
+      value_type: FLOAT
+      units: '!₽'
+      master_item:
+        key: redsms.client.info
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.currentMonthAmount
+        error_handler: DISCARD_VALUE
+      tags:
+      - tag: component
+        value: limit
+    - uuid: 030ba9a717974820af4909a8b3bbb128
+      name: 'RedSMS: полный доступ к аккаунту'
+      type: DEPENDENT
+      key: redsms.active
+      delay: '0'
+      valuemap:
+        name: Да/Нет
+      description: Поле active — у клиента подтверждён договор и открыт полный доступ.
+      master_item:
+        key: redsms.client.info
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.active
+      - type: BOOL_TO_DECIMAL
+        parameters:
+        - ''
+      tags:
+      - tag: component
+        value: account
+      triggers:
+      - uuid: 777f6bf527b0494baeb67f71c02a9185
+        expression: last(/RedSMS by HTTP/redsms.active)=0
+        name: 'RedSMS: нет подтверждённого договора или полного доступа'
+        priority: HIGH
+        description: 'Без договора RedSMS не отправляет SMS со своим текстом. Проверьте раздел «Договоры» в кабинете https://cp.redsms.ru/ и напишите менеджеру RedSMS.'
+        tags:
+        - tag: scope
+          value: availability
