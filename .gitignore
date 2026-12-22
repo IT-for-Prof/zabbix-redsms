@@ -7,3 +7,5 @@
 !template/redsms-by-http.yaml
 !tests/
 !tests/test_template.py
+!docs/
+!docs/dashboard.png

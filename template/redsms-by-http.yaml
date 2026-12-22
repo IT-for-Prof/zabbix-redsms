@@ -9,7 +9,7 @@ zabbix_export:
     name: RedSMS by HTTP
     vendor:
       name: itforprof.com
-      version: 1.0.2
+      version: 1.0.3
     description: |
       Следит, чтобы SMS через RedSMS (https://redsms.ru) не перестали уходить: проверяет баланс, остаток месячного лимита расходов и доступ к аккаунту.
       Сервер Zabbix раз в час вызывает GET https://cp.redsms.ru/api/client/info (https://docs.redsms.ru/http/api/get-client-info/), агент не нужен.
@@ -211,6 +211,173 @@ zabbix_export:
         tags:
         - tag: scope
           value: availability
+    dashboards:
+    - uuid: 4350b112667c4aa1a40ed123c3fc412e
+      name: RedSMS
+      pages:
+      - widgets:
+        - type: item
+          name: Баланс
+          width: '18'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.balance
+          - type: INTEGER
+            name: show.0
+            value: '2'
+          - type: INTEGER
+            name: value_size
+            value: '35'
+        - type: item
+          name: Остаток месячного лимита
+          x: '18'
+          width: '18'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.limit.rest
+          - type: INTEGER
+            name: show.0
+            value: '2'
+          - type: INTEGER
+            name: value_size
+            value: '35'
+        - type: item
+          name: Расход за месяц
+          x: '36'
+          width: '18'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.month.spent
+          - type: INTEGER
+            name: show.0
+            value: '2'
+          - type: INTEGER
+            name: value_size
+            value: '35'
+        - type: item
+          name: Полный доступ к аккаунту
+          x: '54'
+          width: '18'
+          height: '3'
+          fields:
+          - type: INTEGER
+            name: decimal_places
+            value: '0'
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.active
+          - type: INTEGER
+            name: show.0
+            value: '2'
+          - type: STRING
+            name: thresholds.0.color
+            value: E45959
+          - type: STRING
+            name: thresholds.0.threshold
+            value: '0'
+          - type: STRING
+            name: thresholds.1.color
+            value: 00C48C
+          - type: STRING
+            name: thresholds.1.threshold
+            value: '1'
+          - type: INTEGER
+            name: value_size
+            value: '35'
+        - type: svggraph
+          name: Баланс за 30 дней
+          'y': '3'
+          width: '36'
+          height: '6'
+          fields:
+          - type: STRING
+            name: ds.0.color.0
+            value: 1F78B4
+          - type: INTEGER
+            name: ds.0.dataset_type
+            value: '0'
+          - type: ITEM
+            name: ds.0.itemids.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.balance
+          - type: INTEGER
+            name: ds.0.width
+            value: '2'
+          - type: STRING
+            name: reference
+            value: RSBAL
+          - type: INTEGER
+            name: righty
+            value: '0'
+          - type: INTEGER
+            name: simple_triggers
+            value: '1'
+          - type: STRING
+            name: time_period.from
+            value: now-30d
+          - type: STRING
+            name: time_period.to
+            value: now
+        - type: svggraph
+          name: Расход с начала месяца, 90 дней
+          x: '36'
+          'y': '3'
+          width: '36'
+          height: '6'
+          fields:
+          - type: STRING
+            name: ds.0.color.0
+            value: F57C00
+          - type: INTEGER
+            name: ds.0.dataset_type
+            value: '0'
+          - type: ITEM
+            name: ds.0.itemids.0
+            value:
+              host: RedSMS by HTTP
+              key: redsms.month.spent
+          - type: INTEGER
+            name: ds.0.width
+            value: '2'
+          - type: STRING
+            name: reference
+            value: RSSPN
+          - type: INTEGER
+            name: righty
+            value: '0'
+          - type: STRING
+            name: time_period.from
+            value: now-90d
+          - type: STRING
+            name: time_period.to
+            value: now
+        - type: problems
+          name: Проблемы
+          'y': '9'
+          width: '72'
+          height: '3'
+          fields:
+          - type: STRING
+            name: reference
+            value: RSPRB
+          - type: INTEGER
+            name: show
+            value: '3'
   triggers:
   - uuid: fcc91a47221848af9996f65c6066a246
     expression: last(/RedSMS by HTTP/redsms.limit.rest)<{$REDSMS.LIMIT.MIN} and (nodata(/RedSMS by HTTP/redsms.limit.rest,{$REDSMS.NODATA})=0 or nodata(/RedSMS by HTTP/redsms.balance,{$REDSMS.NODATA})=1)
